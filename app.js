@@ -15,14 +15,14 @@ const dec = (v, d = 2) => v == null ? '–' : v.toFixed(d);
 const sdec = (v, d = 1) => {
   if (v == null) return '–';
   const r = Number(v.toFixed(d));
-  return (r > 0 ? '+' : '') + r.toFixed(d);
+  return (r > 0 ? '+' : r === 0 ? '±' : '') + r.toFixed(d);
 };
 const WD = ['日','月','火','水','木','金','土'];
 const mdw = key => { const [y, m, d] = key.split('-').map(Number); return `${m}/${d}(${WD[new Date(y, m - 1, d).getDay()]})`; };
 const md = g => { const [, m, d] = g.終了.slice(0, 10).split('-').map(Number); return `${m}/${d}`; };
 const link = name => `#/stats/${encodeURIComponent(name)}`;
 
-let DATA = null, GAMES = [], GBYID = {}, STATS = {}, RANKS = {}, TITLES = {}, BADS = {}, MIN = 3;
+let DATA = null, GAMES = [], GBYID = {}, STATS = {}, RANKS = {}, TITLES = {}, BADS = {}, ALLP = null, AVGV = {}, MIN = 3;
 const STATE = { mine: store.get('pgh.mine') === '1', chart: store.get('pgh.chart') || 'avg' };
 const ME = () => { const v = store.get('pgh.me'); return v && STATS[v] ? v : null; };
 
@@ -61,7 +61,11 @@ function computeStats(games) {
       }
     });
   }
-  for (const s of Object.values(S)) {
+  for (const s of Object.values(S)) derive(s);
+  return S;
+}
+function derive(s) {
+  {
     const sc_ = s.log.map(x => x.score);
     s.avg = s.total / s.g; s.avgRank = s.rankSum / s.g;
     s.top = s.ranks[0] / s.g; s.renTai = (s.ranks[0] + s.ranks[1]) / s.g; s.avoid4 = 1 - s.ranks[3] / s.g;
@@ -79,13 +83,12 @@ function computeStats(games) {
     s.drawRate = s.hands ? s.draws / s.hands : null;
     s.tenpaiRate = s.draws ? s.tenpai / s.draws : null;
   }
-  return S;
 }
 
 const METRICS = [
   { key:'avg', grp:'成績', label:'平均スコア', title:'鉄麻王', worst:'紙麻王', better:'high', get:s=>s.avg, fmt:v=>sdec(v,1), cls:true,
     desc:'1半荘ごとのスコア(ウマ・オカ込み)の平均です。多い順。', sub:s=>`${s.g}半荘` },
-  { key:'total', grp:'成績', label:'総スコア', title:'稼ぎ頭', worst:'貢ぎ王', better:'high', get:s=>s.total, fmt:v=>sgn(v), cls:true,
+  { key:'total', grp:'成績', label:'総スコア', poolMembers:true, favg:v=>sdec(v,1), title:'稼ぎ頭', worst:'貢ぎ王', better:'high', get:s=>s.total, fmt:v=>sgn(v), cls:true,
     desc:'全半荘のスコアの合計です。多い順。', sub:s=>`${s.g}半荘` },
   { key:'avgRank', grp:'成績', label:'平均順位', title:'安定王', better:'low', get:s=>s.avgRank, fmt:v=>dec(v,2),
     desc:'半荘ごとの順位の平均です。小さいほど上位。', sub:s=>`${s.g}半荘` },
@@ -95,9 +98,9 @@ const METRICS = [
     desc:'1位または2位になった半荘の割合です。', sub:s=>`${s.ranks[0]+s.ranks[1]}/${s.g}半荘` },
   { key:'avoid4', grp:'成績', label:'4着回避率', title:'鉄壁', worst:'ラス王', better:'high', get:s=>s.avoid4, fmt:v=>pct(v),
     desc:'4位にならなかった半荘の割合です。', sub:s=>`${s.g-s.ranks[3]}/${s.g}半荘` },
-  { key:'maxScore', grp:'成績', label:'最高スコア', title:'ビッグウェーブ', better:'high', get:s=>s.maxScore, fmt:v=>sgn(v), cls:true,
+  { key:'maxScore', grp:'成績', label:'最高スコア', poolMembers:true, favg:v=>sdec(v,1), title:'ビッグウェーブ', better:'high', get:s=>s.maxScore, fmt:v=>sgn(v), cls:true,
     desc:'1半荘での最高スコアです。', sub:s=>`${s.g}半荘` },
-  { key:'minScore', grp:'成績', label:'最低スコア', worst:'どん底王', better:'high', get:s=>s.minScore, fmt:v=>sgn(v), cls:true,
+  { key:'minScore', grp:'成績', label:'最低スコア', poolMembers:true, favg:v=>sdec(v,1), worst:'どん底王', better:'high', get:s=>s.minScore, fmt:v=>sgn(v), cls:true,
     desc:'1半荘での最低スコアです。大きいほど、大負けが少ないことになります。', sub:s=>`${s.g}半荘` },
   { key:'bust', grp:'成績', label:'飛び率', worst:'ハコテン王', better:'low', get:s=>s.bust, fmt:v=>pct(v),
     desc:'持ち点がマイナスになって終わった半荘の割合です。少ない順。', sub:s=>`${s.busts}/${s.g}半荘` },
@@ -155,15 +158,27 @@ function buildAll() {
   GBYID = Object.fromEntries(GAMES.map(g => [g.id, g]));
   MIN = (DATA.設定 && DATA.設定.最低半荘数) || 3;
   STATS = computeStats(GAMES);
+  const mem = Object.values(STATS), sum = k => mem.reduce((t, s) => t + s[k], 0);
+  ALLP = { name: '平均', g: sum('g'), total: sum('total'), rankSum: sum('rankSum'), busts: sum('busts'), hands: sum('hands'),
+    wins: sum('wins'), tsumo: sum('tsumo'), han: sum('han'), pts: sum('pts'), mangan: sum('mangan'), deal: sum('deal'),
+    dealPts: sum('dealPts'), riichi: sum('riichi'), riichiWin: sum('riichiWin'), riichiDeal: sum('riichiDeal'),
+    draws: sum('draws'), tenpai: sum('tenpai'), ranks: [0, 1, 2, 3].map(i => mem.reduce((t, s) => t + s.ranks[i], 0)),
+    log: [].concat(...mem.map(s => s.log)) };
+  derive(ALLP);
+  AVGV = {};
+  for (const m of METRICS) {
+    if (m.poolMembers) { const v = mem.map(s => m.get(s)).filter(x => x != null); AVGV[m.key] = v.length ? v.reduce((t, x) => t + x, 0) / v.length : null; }
+    else AVGV[m.key] = m.get(ALLP);
+  }
   RANKS = {}; TITLES = {}; BADS = {};
   for (const m of METRICS) {
     const R = RANKS[m.key] = rankMetric(m);
-    if (m.title) for (const { s, rank } of R.rows) if (rank === 1) (TITLES[s.name] || (TITLES[s.name] = [])).push(m.title);
+    if (m.title) for (const { s, rank } of R.rows) if (rank === 1) (TITLES[s.name] || (TITLES[s.name] = [])).push({ t: m.title, k: m.key });
     if (m.worst && R.rows.length >= 2) {
       const lv = m.get(R.rows[R.rows.length - 1].s);
       if (Math.abs(lv - m.get(R.rows[0].s)) > 1e-9) {
         R.worstNames = R.rows.filter(x => Math.abs(m.get(x.s) - lv) < 1e-9).map(x => x.s.name);
-        R.worstNames.forEach(n => (BADS[n] || (BADS[n] = [])).push(m.worst));
+        R.worstNames.forEach(n => (BADS[n] || (BADS[n] = [])).push({ t: m.worst, k: m.key }));
       }
     }
   }
@@ -217,7 +232,7 @@ function handHtml(g, h, run) {
     res = `<span class="k draw">流局</span>${t.length === 4 ? '全員聴牌' : t.length === 0 ? '全員不聴' : '聴牌 ' + t.map(esc).join('・')}`;
   } else {
     const lim = limitName(h);
-    res = `<span class="k">${h.結果}</span><b>${esc(h.和了)}</b>${ron ? ' ← ' + esc(h.放銃) : ''}　${h.翻}翻${h.符}符 ${h.打点}点${lim ? `<span class="lim">${lim}</span>` : ''}`;
+    res = `<span class="k">${h.結果}</span><b>${esc(h.和了)}</b>${ron ? ' ← ' + esc(h.放銃) : ''}　${h.翻}翻${h.翻 >= 5 ? '' : h.符 + '符'} ${h.打点}点${lim ? `<span class="lim">${lim}</span>` : ''}`;
   }
   const sub = [`${h.本場}本場`];
   if (h.リーチ.length) sub.push('リーチ ' + h.リーチ.map(esc).join('・'));
@@ -315,7 +330,7 @@ function viewStats(arg) {
   const prov = s.g < MIN;
   const sel = `<div class="who"><select id="whoSel" aria-label="メンバーを選ぶ">${names.map(n => `<option ${n === name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
     ${name !== me ? `<button class="chip" data-act="setme" data-name="${esc(name)}">これが自分</button>` : '<span class="tag">自分</span>'}</div>`;
-  const tt = (TITLES[name] || []).map(t => `<span class="badge">★${esc(t)}</span>`).join('') + (BADS[name] || []).map(t => `<span class="badge bad">▼${esc(t)}</span>`).join('');
+  const tt = (TITLES[name] || []).map(x => `<a class="badge" href="#/rank/${x.k}">★${esc(x.t)}</a>`).join('') + (BADS[name] || []).map(x => `<a class="badge bad" href="#/rank/${x.k}">▼${esc(x.t)}</a>`).join('');
   const hero = `<div class="card hero"><div class="lab">平均スコア${prov ? `(暫定・${MIN}半荘未満)` : ''}</div>
     <div class="big ${sc(s.avg)}">${sdec(s.avg, 1)}</div>
     <div class="row3"><div><b>${s.g}</b><span>半荘</span></div><div><b class="${sc(s.total)}">${sgn(s.total)}</b><span>総スコア</span></div><div><b>${dec(s.avgRank, 2)}</b><span>平均順位</span></div></div>
@@ -353,11 +368,18 @@ function viewRank(key) {
     const lead = isProv ? '<span class="rn">暫</span>' : rank <= 3 ? medal(rank) : `<span class="rn">${rank}</span>`;
     return `<a class="rrow${!isProv && rank <= 3 ? ' m' + rank : ''}${s.name === me ? ' me' : ''}" href="${link(s.name)}">${lead}<span class="nm">${esc(s.name)}${best}${bad}<small>${esc(m.sub(s))}</small></span><span class="val ${m.cls ? sc(m.get(s)) : ''}">${m.fmt(m.get(s))}</span></a>`;
   };
-  const main = R.rows.length ? R.rows.map(x => row(x.s, x.rank, false)).join('') : '<p class="empty">対象のメンバーがいません</p>';
+  const av = AVGV[m.key], dirA = m.better === 'low' ? 1 : -1;
+  const items = R.rows.map(x => row(x.s, x.rank, false));
+  if (av != null && R.rows.length) {
+    let at = R.rows.findIndex(x => (m.get(x.s) - av) * dirA > 1e-9);
+    if (at < 0) at = R.rows.length;
+    items.splice(at, 0, `<div class="rrow avg"><span></span><span class="nm">平均<small>全メンバー(暫定の方を含む)</small></span><span class="val">${(m.favg || m.fmt)(av)}</span></div>`);
+  }
+  const main = R.rows.length ? items.join('') : '<p class="empty">対象のメンバーがいません</p>';
   const provHtml = R.prov.length ? `<h3>暫定(${MIN}半荘に満たない方)</h3><div class="card">${R.prov.map(s => row(s, 0, true)).join('')}</div>` : '';
   return `<div class="card">${chips}</div>
     <div class="card"><h2>${m.key === 'avg' ? '総合ランキング:' : '部門別:'}${m.label}${m.title ? `<span class="title-row">称号「${m.title}」</span>` : ''}${R.worstNames ? `<span class="title-row bad">最下位「${m.worst}」</span>` : ''}</h2>
-    <p class="small muted" style="margin-top:-4px">${m.desc}<br>対象は${MIN}半荘以上のメンバーです。</p>${main}</div>${provHtml}`;
+    <p class="small muted" style="margin-top:-4px">${m.desc}<br>対象は${MIN}半荘以上のメンバーです。<br>「平均」は、暫定の方も含めた全体の平均です。</p>${main}</div>${provHtml}`;
 }
 
 /* ---------- 情報 ---------- */
@@ -392,9 +414,8 @@ function viewInfo() {
     <li>持ち点がマイナスで終了、または南4局まで</li>
     <li>最後に残った供託は1位が取得</li></ul></div>
   <div class="card"><b>このアプリについて</b><ul>
-    <li>成績は、Mahjong Cameraの記録をもとにしています。</li>
-    <li>副露(鳴き)の記録はないため、副露率は出していません。</li>
-    <li>同じ名字は同一人物として集計し、新しい名字は自動で新メンバーになります。</li></ul></div>`;
+    <li>成績はMahjong Cameraの記録を元にしています。副露(鳴き)の記録がないため、副露率は出せません。</li>
+    <li>このアプリは、Yamamoto Solutions(通称Y-Sol)が開発しました。</li></ul></div>`;
 }
 
 function viewSettings() {
@@ -486,7 +507,7 @@ async function init() {
   }
   const [y, m, d] = DATA.更新.split('-').map(Number);
   $('#sub').textContent = `${GAMES.length}半荘・${m}/${d}更新`;
-  window.__pgh = { STATS, RANKS, METRICS, GAMES, MIN, TITLES, BADS };
+  window.__pgh = { STATS, RANKS, METRICS, GAMES, MIN, TITLES, BADS, ALLP, AVGV };
   render();
   if (!ME() && !store.get('pgh.asked')) openPicker();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
