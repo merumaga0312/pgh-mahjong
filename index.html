@@ -13,9 +13,18 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PGH麻雀部">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>try{var t=localStorage.getItem("pgh.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<linearGradient id="rim-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbe38a"/><stop offset="1" stop-color="#b8860b"/></linearGradient>
+<linearGradient id="in-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff0a8"/><stop offset="1" stop-color="#e0a82e"/></linearGradient>
+<linearGradient id="rim-s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f7fb"/><stop offset="1" stop-color="#8794a3"/></linearGradient>
+<linearGradient id="in-s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c2ccd8"/></linearGradient>
+<linearGradient id="rim-b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eeb27c"/><stop offset="1" stop-color="#85491f"/></linearGradient>
+<linearGradient id="in-b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f8cfa6"/><stop offset="1" stop-color="#cd8650"/></linearGradient>
+</defs></svg>
 <header class="appbar">
   <div class="appbar-in">
     <h1>PGH麻雀部</h1>
@@ -28,6 +37,7 @@
   <a href="#/stats" data-tab="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h4v10zm6 0V4h4v16zm6 0v-7h4v7z"/></svg><span>成績</span></a>
   <a href="#/rank" data-tab="rank"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.3A5 5 0 0 1 13 14.9V17h3v2H8v-2h3v-2.1A5 5 0 0 1 8.3 12H8a4 4 0 0 1-4-4V5h3zm-1 4v1a2 2 0 0 0 1 1.7V7zm12 0h-1v2.7A2 2 0 0 0 18 8z"/></svg><span>ランキング</span></a>
   <a href="#/info" data-tab="info"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm-1 4h2v2h-2zm0 4h2v6h-2z"/></svg><span>情報</span></a>
+  <a href="#/settings" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z" opacity=".35"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="12" r="3"/><circle cx="10" cy="17" r="3"/></svg><span>設定</span></a>
 </nav>
 <div id="overlay" hidden></div>
 <script src="app.js"></script>
