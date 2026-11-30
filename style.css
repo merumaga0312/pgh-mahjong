@@ -172,3 +172,18 @@ a.badge{text-decoration:none;cursor:pointer}
 .rrow.avg{border-top:1px dashed var(--muted);border-bottom:1px dashed var(--muted);color:var(--muted);padding:6px 0}
 .rrow.avg .nm{font-size:14px;font-weight:600}
 .rrow.avg .val{font-size:16px;font-weight:700;color:var(--muted)}
+
+/* v4 役満 */
+.lim.yk{background:linear-gradient(135deg,#b3261e,#e8a317);font-weight:700}
+.ykn{color:var(--neg);font-size:14px}
+a.yakulink{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;padding:10px 14px}
+a.yakulink b{font-size:14px}
+a.yakulink span:nth-child(2){flex:1}
+a.card.yk{display:block;text-decoration:none;color:inherit;border-left:4px solid #c93a2a}
+a.card.yk.me{background:var(--hl)}
+.yk-top{display:flex;align-items:center;gap:8px;margin-bottom:2px}
+.yk-top .sp{flex:1}
+.yk-name{font-size:17px;font-weight:800;color:var(--neg)}
+.yk-who{font-size:15px;margin:2px 0}
+.yk-who .oya{font-style:normal;color:var(--gold);font-weight:700;font-size:12px}
+.yk-sum{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}

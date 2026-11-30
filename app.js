@@ -26,11 +26,15 @@ let DATA = null, GAMES = [], GBYID = {}, STATS = {}, RANKS = {}, TITLES = {}, BA
 const STATE = { mine: store.get('pgh.mine') === '1', chart: store.get('pgh.chart') || 'avg' };
 const ME = () => { const v = store.get('pgh.me'); return v && STATS[v] ? v : null; };
 
+/* ---------- 役満 ---------- */
+const isYaku = h => h.結果 !== '流局' && !!h.和了 && (!!h.役満 || h.打点 / (h.親 === h.和了 ? 1.5 : 1) >= 32000);
+const yakuName = h => h.役満 || '役満(名前未登録)';
+
 /* ---------- 集計 ---------- */
 function computeStats(games) {
   const S = {};
   const mk = n => ({ name: n, g: 0, total: 0, ranks: [0,0,0,0], rankSum: 0, busts: 0, hands: 0, wins: 0, tsumo: 0,
-    han: 0, pts: 0, mangan: 0, deal: 0, dealPts: 0, riichi: 0, riichiWin: 0, riichiDeal: 0, draws: 0, tenpai: 0, log: [] });
+    han: 0, pts: 0, mangan: 0, deal: 0, dealPts: 0, riichi: 0, riichiWin: 0, riichiDeal: 0, draws: 0, tenpai: 0, yakuman: 0, yaku: [], log: [] });
   for (const g of games) {
     g.席順.forEach((n, i) => {
       const s = S[n] || (S[n] = mk(n));
@@ -52,6 +56,7 @@ function computeStats(games) {
             s.han += h.翻; s.pts += h.打点;
             if (h.打点 >= (h.親 === n ? 12000 : 8000)) s.mangan++;
             if (rii) s.riichiWin++;
+            if (isYaku(h)) { s.yakuman++; s.yaku.push({ g, h }); }
           }
           if (h.結果 === 'ロン' && h.放銃 === n) {
             s.deal++; s.dealPts += h.打点;
@@ -130,10 +135,12 @@ const METRICS = [
   { key:'drawRate', grp:'流局', label:'流局率', better:'high', get:s=>s.drawRate, fmt:v=>pct(v),
     desc:'参加した局のうち、流局になった割合です。', sub:s=>`${s.draws}/${s.hands}局` },
   { key:'tenpaiRate', grp:'流局', label:'流局テンパイ率', title:'テンパイ職人', worst:'ノーテン王', better:'high', get:s=>s.tenpaiRate, fmt:v=>pct(v),
-    desc:'流局のうち、聴牌していた割合です(全員聴牌・全員不聴の流局も含む)。', sub:s=>`${s.tenpai}/${s.draws}回` }
+    desc:'流局のうち、聴牌していた割合です(全員聴牌・全員不聴の流局も含む)。', sub:s=>`${s.tenpai}/${s.draws}回` },
+  { key:'yakuman', grp:'役満', label:'役満回数', countOnly:true, poolMembers:true, favg:v=>v.toFixed(2) + '回', title:'役満王', better:'high', get:s=>s.yakuman, fmt:v=>v + '回',
+    desc:'役満(数え役満を含む)をあがった回数です。多い順。', sub:s=>`${s.g}半荘` }
 ];
 const MBY = Object.fromEntries(METRICS.map(m => [m.key, m]));
-const GROUPS = ['成績', '和了・放銃', 'リーチ', '流局'];
+const GROUPS = ['成績', '和了・放銃', 'リーチ', '流局', '役満'];
 
 function rankMetric(m) {
   const all = Object.values(STATS);
@@ -162,7 +169,7 @@ function buildAll() {
   ALLP = { name: '平均', g: sum('g'), total: sum('total'), rankSum: sum('rankSum'), busts: sum('busts'), hands: sum('hands'),
     wins: sum('wins'), tsumo: sum('tsumo'), han: sum('han'), pts: sum('pts'), mangan: sum('mangan'), deal: sum('deal'),
     dealPts: sum('dealPts'), riichi: sum('riichi'), riichiWin: sum('riichiWin'), riichiDeal: sum('riichiDeal'),
-    draws: sum('draws'), tenpai: sum('tenpai'), ranks: [0, 1, 2, 3].map(i => mem.reduce((t, s) => t + s.ranks[i], 0)),
+    draws: sum('draws'), tenpai: sum('tenpai'), yakuman: sum('yakuman'), yaku: [], ranks: [0, 1, 2, 3].map(i => mem.reduce((t, s) => t + s.ranks[i], 0)),
     log: [].concat(...mem.map(s => s.log)) };
   derive(ALLP);
   AVGV = {};
@@ -173,7 +180,7 @@ function buildAll() {
   RANKS = {}; TITLES = {}; BADS = {};
   for (const m of METRICS) {
     const R = RANKS[m.key] = rankMetric(m);
-    if (m.title) for (const { s, rank } of R.rows) if (rank === 1) (TITLES[s.name] || (TITLES[s.name] = [])).push({ t: m.title, k: m.key });
+    if (m.title) for (const { s, rank } of R.rows) if (rank === 1 && !(m.countOnly && m.get(s) <= 0)) (TITLES[s.name] || (TITLES[s.name] = [])).push({ t: m.title, k: m.key });
     if (m.worst && R.rows.length >= 2) {
       const lv = m.get(R.rows[R.rows.length - 1].s);
       if (Math.abs(lv - m.get(R.rows[0].s)) > 1e-9) {
@@ -231,8 +238,8 @@ function handHtml(g, h, run) {
     const t = h.聴牌;
     res = `<span class="k draw">流局</span>${t.length === 4 ? '全員聴牌' : t.length === 0 ? '全員不聴' : '聴牌 ' + t.map(esc).join('・')}`;
   } else {
-    const lim = limitName(h);
-    res = `<span class="k">${h.結果}</span><b>${esc(h.和了)}</b>${ron ? ' ← ' + esc(h.放銃) : ''}　${h.翻}翻${h.翻 >= 5 ? '' : h.符 + '符'} ${h.打点}点${lim ? `<span class="lim">${lim}</span>` : ''}`;
+    const yk = isYaku(h), lim = yk ? '' : limitName(h);
+    res = `<span class="k">${h.結果}</span><b>${esc(h.和了)}</b>${ron ? ' ← ' + esc(h.放銃) : ''}　${h.翻}翻${h.翻 >= 5 ? '' : h.符 + '符'} ${h.打点}点${lim ? `<span class="lim">${lim}</span>` : ''}${yk ? `<span class="lim yk">★${esc(yakuName(h))}</span>` : ''}`;
   }
   const sub = [`${h.本場}本場`];
   if (h.リーチ.length) sub.push('リーチ ' + h.リーチ.map(esc).join('・'));
@@ -353,6 +360,8 @@ function viewStats(arg) {
     const g = GBYID[x.id];
     return `<a class="srow" href="#/game/${esc(g.id)}"><span>${md(g)} ${g.終了.slice(11)}</span><b class="${sc(x.score)}">${sgn(x.score)}</b><span class="rk">${x.rank}位</span></a>`;
   }).join('');
+  const yk = s.yaku.slice().reverse().map(({ g, h }) => `<a class="srow" href="#/game/${esc(g.id)}"><span>${md(g)} ${g.終了.slice(11)}</span><b class="ykn">${esc(yakuName(h))}</b><span class="rk">${h.結果 === 'ツモ' ? 'ツモ' : 'ロン←' + esc(h.放銃)}</span></a>`).join('');
+  list += `<h3>自分の役満</h3><div class="card">${yk || '<p class="empty" style="margin:6px 0">まだ役満はありません</p>'}<a class="srow" href="#/yaku"><span>役満の記録(全員分)を見る</span><span></span><span class="rk">›</span></a></div>`;
   return sel + hero + dist + trend + list + `<h3>最近の対局</h3><div class="card">${recent}</div>`;
 }
 
@@ -378,8 +387,30 @@ function viewRank(key) {
   const main = R.rows.length ? items.join('') : '<p class="empty">対象のメンバーがいません</p>';
   const provHtml = R.prov.length ? `<h3>暫定(${MIN}半荘に満たない方)</h3><div class="card">${R.prov.map(s => row(s, 0, true)).join('')}</div>` : '';
   return `<div class="card">${chips}</div>
+    <a class="card yakulink" href="#/yaku"><b>役満の記録</b><span class="muted small">全員の役満を一覧で見る</span><span class="muted">›</span></a>
     <div class="card"><h2>${m.key === 'avg' ? '総合ランキング:' : '部門別:'}${m.label}${m.title ? `<span class="title-row">称号「${m.title}」</span>` : ''}${R.worstNames ? `<span class="title-row bad">最下位「${m.worst}」</span>` : ''}</h2>
     <p class="small muted" style="margin-top:-4px">${m.desc}<br>対象は${MIN}半荘以上のメンバーです。<br>「平均」は、暫定の方も含めた全体の平均です。</p>${main}</div>${provHtml}`;
+}
+
+/* ---------- 役満の記録 ---------- */
+function viewYaku() {
+  const all = [];
+  for (const g of GAMES) for (const h of g.局) if (isYaku(h)) all.push({ g, h });
+  all.reverse();
+  const cnt = Object.values(STATS).filter(s => s.yakuman > 0).sort((a, b) => b.yakuman - a.yakuman || a.name.localeCompare(b.name, 'ja'));
+  const me = ME();
+  const sum = cnt.length ? `<div class="card"><div class="lab small muted">役満をあがった回数</div><div class="yk-sum">${cnt.map(s => `<a class="chip" href="${link(s.name)}">${esc(s.name)} <b>${s.yakuman}回</b></a>`).join('')}</div></div>` : '';
+  const items = all.map(({ g, h }) => {
+    const ron = h.結果 === 'ロン';
+    const dealer = h.親 === h.和了;
+    return `<a class="card yk${h.和了 === me ? ' me' : ''}" href="#/game/${esc(g.id)}">
+      <div class="yk-top"><span class="yk-name">★${esc(yakuName(h))}</span><span class="sp"></span><span class="muted small">${mdw(g.終了.slice(0, 10))} ${g.終了.slice(11)}終了</span></div>
+      <div class="yk-who"><b>${esc(h.和了)}</b>${dealer ? ' <i class="oya">親</i>' : ''}　${ron ? 'ロン ← ' + esc(h.放銃) : 'ツモ'}</div>
+      <div class="muted small">${h.局}局 ${h.本場}本場 ・ ${h.打点}点 ・ 対戦相手: ${g.席順.filter(n => n !== h.和了).map(esc).join('・')}</div></a>`;
+  }).join('');
+  return `<a class="back" href="#/rank">‹ ランキング</a><h2>役満の記録</h2>
+    <p class="small muted" style="margin-top:-4px">これまでにあがられた役満の一覧です(新しい順)。タップすると、その対局が開きます。</p>
+    ${sum}${items || '<p class="empty">まだ役満の記録がありません</p>'}`;
 }
 
 /* ---------- 情報 ---------- */
@@ -436,12 +467,13 @@ function render() {
   try { h = decodeURIComponent((location.hash || '').replace(/^#\/?/, '')); } catch (e) {}
   const parts = h.split('/');
   const tab = parts[0] || 'games', arg = parts.slice(1).join('/');
-  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (tab === 'game' ? 'games' : tab)));
+  document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (tab === 'game' ? 'games' : tab === 'yaku' ? 'rank' : tab)));
   let html;
   switch (tab) {
     case 'game': html = viewGame(arg); break;
     case 'stats': html = viewStats(arg); break;
     case 'rank': html = viewRank(arg); break;
+    case 'yaku': html = viewYaku(); break;
     case 'info': html = viewInfo(); break;
     case 'settings': html = viewSettings(); break;
     default: html = viewGames();
