@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PGH麻雀部 変換ツール</title>
+<style>
+:root{--bg:#f3efe4;--card:#fff;--ink:#1f2a25;--muted:#6b7770;--line:#ddd6c4;--ok:#17803d;--ng:#c62d2d;--warn:#b26a00;--accent:#0f5a45}
+@media (prefers-color-scheme:dark){:root{--bg:#101714;--card:#18221e;--ink:#e8efe9;--muted:#98a59d;--line:#2a3631;--ok:#4fc07a;--ng:#ff7b7b;--warn:#f0b24a;--accent:#6fd3a5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif}
+header{background:#0f5a45;color:#fff;padding:14px 20px}
+header h1{margin:0;font-size:19px}
+header p{margin:2px 0 0;font-size:13px;opacity:.85}
+main{max-width:980px;margin:0 auto;padding:16px 16px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:12px 0}
+h2{font-size:16px;margin:0 0 6px}
+.muted{color:var(--muted)} .small{font-size:13px}
+.drop{display:block;border:2px dashed var(--accent);border-radius:14px;padding:26px 16px;text-align:center;background:var(--card);cursor:pointer}
+.drop.over{background:rgba(15,90,69,.08)}
+.drop b{font-size:17px}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:9px 18px;background:var(--accent);color:#fff;cursor:pointer}
+button[disabled]{opacity:.4;cursor:not-allowed}
+input[type=date]{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.sum{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.pill{border-radius:999px;padding:2px 12px;font-size:13px;font-weight:700;color:#fff}
+.pill.ok{background:var(--ok)} .pill.ng{background:var(--ng)} .pill.warn{background:var(--warn)}
+details.g{border:1px solid var(--line);border-radius:12px;margin:8px 0;background:var(--card)}
+details.g>summary{padding:10px 14px;cursor:pointer;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+details.g[open]>summary{border-bottom:1px solid var(--line)}
+.gbody{padding:8px 14px 12px}
+ul.msgs{margin:4px 0 8px;padding-left:20px}
+ul.msgs li.err{color:var(--ng)} ul.msgs li.warn{color:var(--warn)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-top:1px solid var(--line);padding:3px 6px;text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:500}
+td:nth-child(-n+4),th:nth-child(-n+4){text-align:left}
+.pos{color:var(--ok)} .neg{color:var(--ng)}
+.scroll{overflow-x:auto}
+code{background:rgba(127,127,127,.15);padding:0 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<header><h1>PGH麻雀部 変換ツール</h1><p>入力用Excelを読み込んで、点数・順位を自動で計算・検算し、アプリ用の games.json を作ります</p></header>
+<main>
+  <div class="card">
+    <h2>使い方</h2>
+    <ol class="small" style="margin:4px 0 0;padding-left:20px">
+      <li>入力用Excel(<code>PGH麻雀部_成績入力.xlsx</code>)に、半荘と各局の結果を入力して保存します。</li>
+      <li>下の枠にExcelファイルをドラッグするか、枠をクリックして選びます。</li>
+      <li>「エラー」がなければ、「games.json をダウンロード」を押します。エラーがあれば、赤字の指示に従ってExcelを直し、もう一度読み込みます。</li>
+      <li>ダウンロードした games.json を、GitHubの <code>data</code> フォルダにアップロードして差し替えます。</li>
+    </ol>
+    <p class="small muted" style="margin:8px 0 0">Excelの内容は、このパソコンの中だけで処理されます(インターネットには送られません)。</p>
+  </div>
+
+  <label class="drop" id="drop"><input type="file" id="file" accept=".xlsx" hidden>
+    <b>ここにExcelファイルをドラッグ、またはクリックして選ぶ</b><br><span class="muted small">.xlsx ファイル</span></label>
+
+  <div id="result"></div>
+</main>
+<script>
+'use strict';
+/* ================= xlsx 読み取り(外部ライブラリなし) ================= */
+async function readXlsx(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let e = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('Excel(.xlsx)ファイルとして読めませんでした');
+  const n = dv.getUint16(e + 10, true), cd = dv.getUint32(e + 16, true);
+  const files = {};
+  let p = cd;
+  for (let k = 0; k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('ファイルの構造が壊れています');
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    const lo = dv.getUint32(p + 42, true);
+    files[new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl))] = { method, csize, lo };
+    p += 46 + nl + el + cl;
+  }
+  const get = async name => {
+    const f = files[name];
+    if (!f) return null;
+    const ln = dv.getUint16(f.lo + 26, true), le = dv.getUint16(f.lo + 28, true);
+    const st = f.lo + 30 + ln + le, data = u8.subarray(st, st + f.csize);
+    if (f.method === 0) return new TextDecoder().decode(data);
+    if (f.method === 8) {
+      const ab = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+      return new TextDecoder().decode(ab);
+    }
+    throw new Error('未対応の圧縮形式です');
+  };
+  const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+  const kids = (el, tag) => Array.from(el.getElementsByTagName(tag));
+  // 共有文字列(ふりがな rPh は除く)
+  const shared = [];
+  const ss = await get('xl/sharedStrings.xml');
+  if (ss) {
+    for (const si of kids(xml(ss), 'si')) {
+      let t = '';
+      (function walk(node) {
+        for (const c of Array.from(node.childNodes)) {
+          if (c.nodeType !== 1) continue;
+          if (c.nodeName === 'rPh') continue;
+          if (c.nodeName === 't') t += c.textContent; else walk(c);
+        }
+      })(si);
+      shared.push(t);
+    }
+  }
+  // シート名 → ファイル
+  const wb = xml(await get('xl/workbook.xml'));
+  const rels = xml(await get('xl/_rels/workbook.xml.rels'));
+  const relMap = {};
+  for (const r of kids(rels, 'Relationship')) {
+    let t = r.getAttribute('Target');
+    t = t.replace(/^\//, '');
+    relMap[r.getAttribute('Id')] = t.startsWith('xl/') ? t : 'xl/' + t;
+  }
+  const sheets = {};
+  for (const s of kids(wb, 'sheet')) {
+    const rid = s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const path = relMap[rid];
+    const body = path && await get(path);
+    if (!body) continue;
+    const colIdx = ref => { let c = 0; for (const ch of ref.replace(/[0-9]/g, '')) c = c * 26 + ch.charCodeAt(0) - 64; return c - 1; };
+    const rows = [];
+    for (const r of kids(xml(body), 'row')) {
+      const cells = [];
+      for (const c of Array.from(r.childNodes)) {
+        if (c.nodeName !== 'c') continue;
+        const t = c.getAttribute('t'), vEl = Array.from(c.childNodes).find(x => x.nodeName === 'v');
+        let v = null;
+        if (t === 'inlineStr') { v = kids(c, 't').map(x => x.textContent).join(''); }
+        else if (vEl) {
+          const raw = vEl.textContent;
+          if (t === 's') v = shared[Number(raw)];
+          else if (t === 'str') v = raw;
+          else if (t === 'b') v = raw === '1';
+          else if (t === 'e') v = null;
+          else v = raw === '' ? null : Number(raw);
+        }
+        cells[colIdx(c.getAttribute('r'))] = v;
+      }
+      rows.push({ row: Number(r.getAttribute('r')), cells });
+    }
+    sheets[s.getAttribute('name')] = rows;
+  }
+  return sheets;
+}
+
+/* ================= 計算・検算 ================= */
+const NORM = s => String(s == null ? '' : s).normalize('NFKC').replace(/柿崎/g, '柿﨑').replace(/\s+/g, ' ').trim();
+const nameOf = v => NORM(v);
+const names = v => NORM(v).split(/[\s、,，・\/／]+/).filter(Boolean);
+const ceil100 = x => Math.ceil(x / 100 - 1e-9) * 100;
+const num = v => (v === null || v === undefined || v === '' ? null : (typeof v === 'number' ? v : Number(String(v).normalize('NFKC').trim())));
+const pad = n => String(n).padStart(2, '0');
+const WINDS = ['東', '南', '西', '北'];
+const FU = [20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 110];
+
+function basePts(han, fu) {
+  if (han >= 13) return 8000 * Math.floor(han / 13);
+  if (han >= 11) return 6000;
+  if (han >= 8) return 4000;
+  if (han >= 6) return 3000;
+  if (han >= 5) return 2000;
+  return Math.min(2000, fu * Math.pow(2, han + 2));
+}
+
+// Excelの日時(数字 or 文字)→ {iso:'YYYY-MM-DD HH:MM', id:'YYYY-MM-DD-HHMM'}
+function parseDate(v) {
+  let y, mo, d, h, mi;
+  if (typeof v === 'number') {
+    let days = Math.floor(v), mins = Math.round((v - days) * 1440);
+    if (mins >= 1440) { days++; mins -= 1440; }
+    const dt = new Date(Date.UTC(1899, 11, 30 + days));
+    y = dt.getUTCFullYear(); mo = dt.getUTCMonth() + 1; d = dt.getUTCDate(); h = Math.floor(mins / 60); mi = mins % 60;
+  } else {
+    const m = String(v == null ? '' : v).normalize('NFKC').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})/);
+    if (!m) return null;
+    [, y, mo, d, h, mi] = m.map(Number);
+  }
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h < 24 && mi >= 0 && mi < 60)) return null;
+  return { iso: `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}`, id: `${y}-${pad(mo)}-${pad(d)}-${pad(h)}${pad(mi)}` };
+}
+
+function table(rows, wanted) {
+  // 1行目を見出しとして、見出し名→列番号。以降を { row, 見出し: 値 } にする
+  if (!rows || !rows.length) return { list: [], missing: wanted.slice() };
+  const head = rows[0].cells.map(c => NORM(c));
+  const col = {};
+  head.forEach((h, i) => { if (h && !(h in col)) col[h] = i; });
+  const missing = wanted.filter(w => !(w in col));
+  const list = [];
+  for (const r of rows.slice(1)) {
+    const o = { row: r.row };
+    let any = false;
+    for (const [h, i] of Object.entries(col)) { const v = r.cells[i]; o[h] = v === undefined ? null : v; if (v !== null && v !== undefined && v !== '') any = true; }
+    if (any) list.push(o);
+  }
+  return { list, missing };
+}
+
+function build(sheets) {
+  const result = { games: [], reports: [], errors: [], warnings: [], rule: null, setting: null, members: [] };
+  const top = (m) => result.errors.push(m);
+  // --- 設定 ---
+  const set = {};
+  for (const r of (sheets['設定'] || []).slice(1)) { const k = NORM(r.cells[0]); if (k) set[k] = r.cells[1]; }
+  const rule = {
+    持ち点: num(set['持ち点']) ?? 25000, 返し点: num(set['返し点']) ?? 30000, オカ: num(set['オカ']) ?? 20000,
+    ウマ: [1, 2, 3, 4].map((i, j) => num(set['ウマ' + i + '位']) ?? [20, 10, -10, -20][j]),
+    丸め: '4捨5入(千点単位)', 形式: NORM(set['形式']) || '東南戦'
+  };
+  const setting = { 最低半荘数: num(set['最低半荘数']) ?? 3 };
+  result.rule = rule; result.setting = setting;
+  result.members = (sheets['メンバー'] || []).slice(1).map(r => NORM(r.cells[0])).filter(Boolean);
+  // --- シート読み取り ---
+  const HW = table(sheets['半荘'], ['半荘No', '終了日時', '名前1', '名前2', '名前3', '名前4', '起家', '持ち点1', '持ち点2', '持ち点3', '持ち点4']);
+  const KY = table(sheets['局'], ['半荘No', '和了', '放銃', '翻', '符', 'リーチ', '聴牌']);
+  if (!sheets['半荘']) top('「半荘」シートが見つかりません');
+  if (!sheets['局']) top('「局」シートが見つかりません');
+  HW.missing.forEach(m => top(`「半荘」シートの見出し「${m}」が見つかりません`));
+  KY.missing.forEach(m => top(`「局」シートの見出し「${m}」が見つかりません`));
+  if (result.errors.length) return result;
+
+  const byNo = {};
+  for (const r of KY.list) { const no = num(r['半荘No']); if (no === null) { top(`局シート ${r.row}行目: 半荘Noが空です`); continue; } (byNo[no] || (byNo[no] = [])).push(r); }
+  const seenNo = new Set(), seenId = new Set();
+  const games = [];
+  for (const g of HW.list) {
+    const no = num(g['半荘No']);
+    const rep = { no, row: g.row, errs: [], warns: [], infos: [], hands: [], title: '' };
+    const E = m => rep.errs.push(m), W = m => rep.warns.push(m);
+    const where = `半荘シート ${g.row}行目`;
+    result.reports.push(rep);
+    if (no === null) { E(`${where}: 半荘Noが空です`); continue; }
+    if (seenNo.has(no)) { E(`${where}: 半荘No ${no} が重複しています`); continue; }
+    seenNo.add(no);
+    const dt = parseDate(g['終了日時']);
+    if (!dt) { E(`${where}: 終了日時が読めません(例: 2026-12-09 19:35)`); continue; }
+    if (seenId.has(dt.id)) E(`${where}: 同じ終了日時の半荘があります`);
+    seenId.add(dt.id);
+    const seat = [1, 2, 3, 4].map(i => nameOf(g['名前' + i]));
+    if (seat.some(s => !s) || new Set(seat).size !== 4) { E(`${where}: 名前が4人分そろっていないか、重複しています`); continue; }
+    const first = nameOf(g['起家']) || seat[0];
+    if (!seat.includes(first)) { E(`${where}: 起家「${first}」が4人の中にいません`); continue; }
+    const inputFinal = [1, 2, 3, 4].map(i => num(g['持ち点' + i]));
+    if (inputFinal.some(v => v === null || !Number.isFinite(v))) { E(`${where}: 最終の持ち点が4人分そろっていません`); continue; }
+    rep.title = `${dt.iso} 終了`;
+    rep.id = dt.id;
+    const hands = byNo[no] || [];
+    if (!hands.length) { E(`局シートに、半荘No ${no} の行がありません`); continue; }
+
+    // ---- 局を順に進める ----
+    let dealer = seat.indexOf(first), k = 0, honba = 0, table_ = 0;
+    const pts = Array(4).fill(rule.持ち点);
+    const out = [];
+    let bustAt = -1, halted = false;
+    hands.forEach((r, hi) => {
+      if (halted) return;
+      const nErrBefore = rep.errs.length;
+      const W_ = `局シート ${r.row}行目`;
+      const e = m => { E(`${W_}: ${m}`); halted = true; }, w = m => W(`${W_}: ${m}`);
+      if (k >= 8) { e('南4局のあとにも局が入力されています'); return; }
+      if (bustAt >= 0) { e(`${seat[bustAt]}さんが持ち点マイナスになった後にも局が入力されています`); return; }
+      const label = WINDS[Math.floor(k / 4)] + (k % 4 + 1);
+      const oya = seat[dealer];
+      // 局・本場の照合(入力されているときだけ)
+      const inK = NORM(r['局(任意)']).replace(/局/g, ''), inH = num(r['本場(任意)']);
+      if (inK && inK !== label) e(`局は「${inK}」と入力されていますが、計算では「${label}」になります(前の局の結果・本場を見直してください)`);
+      if (inH !== null && inH !== honba) e(`本場は「${inH}」と入力されていますが、計算では「${honba}本場」になります`);
+      const win = nameOf(r['和了']), lose = nameOf(r['放銃']);
+      const riichi = [...new Set(names(r['リーチ']))], tenpaiIn = [...new Set(names(r['聴牌']))];
+      for (const [lab, arr] of [['リーチ', riichi], ['聴牌', tenpaiIn]]) for (const x of arr) if (!seat.includes(x)) e(`${lab}の「${x}」は、この半荘の4人の中にいません`);
+      if (win && !seat.includes(win)) { e(`和了「${win}」は、この半荘の4人の中にいません`); return; }
+      if (lose && !seat.includes(lose)) { e(`放銃「${lose}」は、この半荘の4人の中にいません`); return; }
+      if (riichi.some(x => !seat.includes(x)) || tenpaiIn.some(x => !seat.includes(x))) return;
+      if (!win && lose) { e('放銃だけが入力されています(和了者も入力してください)'); return; }
+      if (win && win === lose) { e('和了と放銃が同じ人です'); return; }
+      const delta = [0, 0, 0, 0];
+      const ri = riichi.map(x => seat.indexOf(x));
+      ri.forEach(i => delta[i] -= 1000);
+      const hand = { 局: label, 本場: honba, 親: oya, 結果: null, 和了: null, 放銃: null, 翻: null, 符: null, 打点: null, 聴牌: [], リーチ: riichi, 供託取得: 0, 収支: delta };
+      let summary = '';
+      if (!win) {
+        const tenpai = [...new Set([...tenpaiIn, ...riichi])];
+        const t = tenpai.length;
+        if (t > 0 && t < 4) seat.forEach((s, i) => { delta[i] += tenpai.includes(s) ? 3000 / t : -3000 / (4 - t); });
+        table_ += riichi.length;
+        hand.結果 = '流局'; hand.聴牌 = tenpai;
+        summary = t === 4 ? '流局(全員聴牌)' : t === 0 ? '流局(全員不聴)' : `流局 聴牌:${tenpai.join('・')}`;
+        if (tenpai.includes(oya)) { honba++; } else { honba++; k++; dealer = (dealer + 1) % 4; }
+      } else {
+        if (tenpaiIn.length) w('和了の局では、聴牌の欄は使いません(無視しました)');
+        const han = num(r['翻']), fu = num(r['符']);
+        if (han === null || !Number.isInteger(han) || han < 1) { e('翻は1以上の整数で入力してください'); return; }
+        if (han < 5 && (fu === null || !FU.includes(fu))) { e(`4翻以下の和了には、符(${FU.join('・')}のどれか)が必要です`); return; }
+        const base = basePts(han, fu);
+        const wi = seat.indexOf(win), take = (table_ + riichi.length) * 1000;
+        table_ = 0;
+        let total;
+        if (lose) {
+          const li = seat.indexOf(lose);
+          total = ceil100(base * (wi === dealer ? 6 : 4));
+          delta[li] -= total + 300 * honba; delta[wi] += total + 300 * honba;
+          hand.結果 = 'ロン'; hand.放銃 = lose;
+          summary = `ロン ${win}←${lose} ${han}翻${han >= 5 ? '' : fu + '符'} ${total}点`;
+        } else {
+          total = 0;
+          for (let i = 0; i < 4; i++) if (i !== wi) {
+            const pay = ceil100(base * (wi === dealer || i === dealer ? 2 : 1));
+            total += pay; delta[i] -= pay + 100 * honba; delta[wi] += pay + 100 * honba;
+          }
+          hand.結果 = 'ツモ';
+          summary = `ツモ ${win} ${han}翻${han >= 5 ? '' : fu + '符'} ${total}点`;
+        }
+        delta[wi] += take;
+        hand.和了 = win; hand.翻 = han; hand.符 = fu; hand.打点 = total; hand.供託取得 = take;
+        const yk = NORM(r['役満名']);
+        if (yk) hand.役満 = yk;
+        if (wi === dealer) { honba++; } else { honba = 0; k++; dealer = (dealer + 1) % 4; }
+      }
+      for (let i = 0; i < 4; i++) pts[i] += delta[i];
+      if (delta.reduce((a, b) => a + b, 0) !== hand.供託取得 - riichi.length * 1000) e('点数の合計が合いません(内部エラー)');
+      if (pts.some(v => v < 0) && bustAt < 0) bustAt = pts.findIndex(v => v < 0);
+      out.push(hand);
+      rep.hands.push({ label, honba, oya, summary: summary + (yk_(r) ? `【${yk_(r)}】` : ''), delta: delta.slice(), pts: pts.slice(), riichi });
+      if (rep.errs.length > nErrBefore) halted = true;
+    });
+    function yk_(r) { return NORM(r['役満名']); }
+    if (halted) continue;   // 局の途中でエラーがあったときは、そこで止める(後ろは計算できないため)
+
+    // ---- 終了後の検算 ----
+    let natural = bustAt >= 0 || k >= 8;
+    if (bustAt >= 0 && rep.hands.length && pts.findIndex(v => v < 0) >= 0) { /* ok */ }
+    if (!natural) W('対局の終わり方が不自然です(局が足りない、または最後の局が抜けている可能性)');
+    let left = 0;
+    if (table_ > 0) {
+      left = table_ * 1000;
+      const topI = pts.indexOf(Math.max(...pts));
+      pts[topI] += left;
+      rep.infos.push(`最後に場に残った供託 ${left}点は、1位の${seat[topI]}さんに加算しました(正常な処理です)`);
+    }
+    const sameFinal = pts.every((v, i) => v === inputFinal[i]);
+    if (!sameFinal) {
+      E(`最終の持ち点が合いません。 入力:${seat.map((s, i) => `${s} ${inputFinal[i]}`).join(' / ')} ・ 計算:${seat.map((s, i) => `${s} ${pts[i]}`).join(' / ')}`);
+    }
+    const order = [0, 1, 2, 3].sort((a, b) => pts[b] - pts[a] || a - b);
+    const ret = pts.map(v => v - rule.返し点);
+    ret[order[0]] += rule.オカ;
+    const rd = ret.map(v => Math.floor(v / 1000 + 0.5));
+    const fin = [0, 0, 0, 0];
+    order.forEach((i, rank) => { fin[i] = rd[i] + rule.ウマ[rank]; });
+    const sumF = fin.reduce((a, b) => a + b, 0);
+    if (Math.abs(sumF) > 1) E(`スコアの合計が ${sumF} になりました(±1までが正常です)。持ち点の入力を見直してください`);
+    const busted = seat.filter((s, i) => pts[i] < 0);
+    const reason = NORM(g['終了理由(任意)']) || (busted.length ? `飛び(${busted.join('・')})` : '終局');
+    rep.seat = seat; rep.order = order; rep.fin = fin; rep.pts = pts; rep.reason = reason; rep.sum = sumF;
+    const game = { id: dt.id, 終了: dt.iso, 席順: seat, 起家: first, 終了理由: reason, 最終持ち点: pts.slice(), スコア: fin, 局: out };
+    if (left > 0) game.残供託 = left;
+    game.順位 = order.map(i => seat[i]);
+    game.端数 = sumF;
+    games.push(game);
+    rep.game = game;
+  }
+  // 局シートにあって半荘シートにない半荘No
+  for (const no of Object.keys(byNo)) if (!seenNo.has(Number(no))) top(`局シートの半荘No ${no} が、半荘シートにありません(行: ${byNo[no].map(r => r.row).join(',')})`);
+  games.sort((a, b) => a.終了.localeCompare(b.終了));
+  games.forEach((g, i) => { g.番号 = i + 1; });
+  result.games = games;
+  // メンバー表との照合(お知らせ)
+  const known = new Set(result.members);
+  const used = [...new Set(games.flatMap(g => g.席順))];
+  const unk = used.filter(n => !known.has(n));
+  if (result.members.length && unk.length) result.warnings.push(`「メンバー」シートにない名前: ${unk.join('・')}(新メンバーなら、メンバーシートに追加すると、入力時の選択肢に出ます)`);
+  result.rep_errors = result.reports.reduce((n, r) => n + r.errs.length, 0) + result.errors.length;
+  return result;
+}
+
+/* ================= 画面 ================= */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sg = n => (n > 0 ? '+' : '') + n;
+const cls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
+let LAST = null;
+
+function today() { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+function show(res, fileName) {
+  LAST = res;
+  const nErr = res.rep_errors, nGame = res.games.length;
+  const nWarn = res.reports.reduce((n, r) => n + r.warns.length, 0) + res.warnings.length;
+  const nHands = res.games.reduce((n, g) => n + g.局.length, 0);
+  let h = `<div class="card"><div class="sum"><b>${esc(fileName)}</b>`;
+  h += nErr ? `<span class="pill ng">エラー ${nErr}件</span>` : `<span class="pill ok">エラーなし</span>`;
+  if (nWarn) h += `<span class="pill warn">確認 ${nWarn}件</span>`;
+  h += `<span class="muted small">${res.reports.length}半荘・${nHands}局を読み込みました</span></div>`;
+  for (const m of res.errors) h += `<p style="color:var(--ng)">${esc(m)}</p>`;
+  for (const m of res.warnings) h += `<p class="small" style="color:var(--warn)">${esc(m)}</p>`;
+  h += `<p style="margin:10px 0 0" class="sum"><label>更新日 <input type="date" id="upd" value="${today()}"></label>
+    <button id="dl" ${nErr ? 'disabled' : ''}>games.json をダウンロード</button>
+    ${nErr ? '<span class="small" style="color:var(--ng)">エラーを直すと、ダウンロードできます</span>' : '<span class="small muted">更新日は、アプリ上部に「○/○更新」と表示されます</span>'}</p></div>`;
+  // 半荘ごと
+  const reps = res.reports.slice().sort((a, b) => (b.errs.length > 0) - (a.errs.length > 0) || (b.id || '').localeCompare(a.id || '') || b.row - a.row);   // エラーのある半荘を先頭に
+  for (const r of reps) {
+    const bad = r.errs.length, wn = r.warns.length;
+    const open = bad || wn ? ' open' : '';
+    let sm = `<span class="pill ${bad ? 'ng' : 'ok'}">${bad ? 'エラー' : 'OK'}</span><b>${esc(r.title || `半荘No ${r.no ?? ''}(${r.row}行目)`)}</b>`;
+    if (r.order) sm += `<span class="small">${r.order.map(i => `${esc(r.seat[i])} <span class="${cls(r.fin[i])}">${sg(r.fin[i])}</span>`).join('　')}</span><span class="small muted">${esc(r.reason)}・${r.hands.length}局</span>`;
+    if (wn && !bad) sm += `<span class="pill warn">確認</span>`;
+    let body = '';
+    if (bad || wn || (r.infos && r.infos.length)) body += `<ul class="msgs">${r.errs.map(m => `<li class="err">${esc(m)}</li>`).join('')}${r.warns.map(m => `<li class="warn">${esc(m)}</li>`).join('')}${(r.infos || []).map(m => `<li class="muted">${esc(m)}</li>`).join('')}</ul>`;
+    if (r.hands.length) {
+      body += `<div class="scroll"><table><thead><tr><th>局</th><th>本場</th><th>親</th><th>結果</th>${(r.seat || []).map(s => `<th>${esc(s)}</th>`).join('')}</tr></thead><tbody>`;
+      for (const x of r.hands) {
+        body += `<tr><td>${x.label}</td><td>${x.honba}</td><td>${esc(x.oya)}</td><td>${esc(x.summary)}${x.riichi.length ? ` <span class="muted">(立直 ${x.riichi.map(esc).join('・')})</span>` : ''}</td>${x.delta.map((d, i) => `<td><span class="${cls(d)}">${d === 0 ? '±0' : sg(d)}</span> <span class="muted">${x.pts[i]}</span></td>`).join('')}</tr>`;
+      }
+      body += '</tbody></table></div>';
+    }
+    h += `<details class="g"${open}><summary>${sm}</summary><div class="gbody">${body}</div></details>`;
+  }
+  $('#result').innerHTML = h;
+  const dl = $('#dl');
+  if (dl) dl.onclick = download;
+}
+
+function toJson() {
+  const upd = ($('#upd') && $('#upd').value) || today();
+  return JSON.stringify({ 更新: upd, 設定: LAST.setting, ルール: LAST.rule, 半荘: LAST.games });
+}
+function download() {
+  const blob = new Blob([toJson()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'games.json';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+async function handle(file) {
+  if (!file) return;
+  try {
+    if (!('DecompressionStream' in window)) throw new Error('このブラウザでは動きません。Chrome または Edge で開いてください');
+    const sheets = await readXlsx(await file.arrayBuffer());
+    const res = build(sheets);
+    window.__tool = { res, toJson };
+    show(res, file.name);
+  } catch (e) {
+    $('#result').innerHTML = `<div class="card"><span class="pill ng">読み込めませんでした</span><p>${esc(e.message || e)}</p></div>`;
+    window.__tool = { error: String(e.message || e) };
+  }
+}
+const drop = $('#drop'), inp = $('#file');
+inp.addEventListener('change', () => handle(inp.files[0]));
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => handle(e.dataTransfer.files[0]));
+</script>
+</body>
+</html>
