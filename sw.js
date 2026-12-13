@@ -1,6 +1,6 @@
 'use strict';
 // 更新があるときは CACHE の番号を上げてください
-const CACHE = 'pgh-mj-v4';
+const CACHE = 'pgh-mj-v5';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'data/games.json'];
 
